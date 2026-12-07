@@ -2,6 +2,8 @@
 
 Pedidos de Shadow English para su landing y su embudo web (PROD-028 a PROD-034).
 
+* Color por defecto de las encuestas: verde de marca #08795A (en modo oscuro #1fa67a con texto negro, AA). Un color del
+  servidor o de `Survero.surveys.theme` sigue mandando.
 * Web → app: `Survero.anonymousId()` y `Survero.storeUrl(link)`: el id del navegador viaja en el referrer de Play o en
   el enlace; la app lo pasa a `setInstallReferrer` y el servidor une las dos personas.
 * Atribución: utm_*, identificadores de clic (con marketing), referente externo y página de entrada en `$install` y

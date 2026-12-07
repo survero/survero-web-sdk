@@ -133,7 +133,7 @@ card on desktop. Five types (`single_choice`, `star`, `nps`, `emoji`, `free_text
 accessible (focus trap, `Esc`, WCAG AA contrast in light and dark), right-to-left languages.
 
 ```ts
-Survero.surveys.theme = { primaryColor: '#E30B5C', borderRadius: 12, fontFamily: 'Inter, sans-serif' };
+Survero.surveys.theme = { primaryColor: '#08795A', borderRadius: 12, fontFamily: 'Inter, sans-serif' };
 
 // Headless: render your own UI. The SDK still records impressions, caps and events.
 Survero.surveys.renderer = (survey, complete) => {
