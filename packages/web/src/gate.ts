@@ -1,5 +1,5 @@
 import type { LocalCaps } from './caps';
-import type { Client } from './client';
+import type { Client, WebTrigger } from './client';
 import type { Json } from './props';
 import { log } from './store';
 import {
@@ -27,6 +27,9 @@ export interface GateConfig {
  */
 export class SurveyGate {
   private triggers = new Set<string>();
+  /** Web triggers (PROD-034); the page watcher reads them after every refresh. */
+  web: WebTrigger[] = [];
+  onWebTriggers: ((web: WebTrigger[]) => void) | null = null;
   private busy = false;
 
   constructor(
@@ -43,7 +46,10 @@ export class SurveyGate {
   };
 
   async refreshTriggers() {
-    this.triggers = await this.client.getTriggers();
+    const t = await this.client.getTriggers();
+    this.triggers = t.events;
+    this.web = t.web;
+    this.onWebTriggers?.(t.web);
   }
 
   async run(slug: string | null, trigger: string | null, props?: Record<string, Json>): Promise<SurveyOutcome | null> {

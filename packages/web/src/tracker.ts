@@ -34,6 +34,16 @@ export const KEYS = {
   session: 'survero_session',
 } as const;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface TrackOptions {
+  /**
+   * Your own event id (a UUID), to send the same fact from the browser and from your server: the API counts it once
+   * (PROD-033). Reuse it in the Meta / TikTok pixels to deduplicate there too.
+   */
+  eventId?: string;
+}
+
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 const QUEUE_MAX = 100;
 const QUEUE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -67,6 +77,9 @@ export class Tracker {
    */
   private readonly inflight = new Set<string>();
 
+  /** Props for `$install` and `$session_started` of this page load (first-touch attribution, PROD-029). */
+  sessionProps: () => Record<string, Json> = () => ({});
+
   constructor(
     private readonly client: Client,
     private readonly store: KeyValueStore,
@@ -94,18 +107,22 @@ export class Tracker {
   start() {
     if (!this.store.get(KEYS.device)) {
       void this.deviceId;
-      this.record('$install', {});
+      this.record('$install', this.sessionProps());
     }
     this.touch();
   }
 
-  track(name: string, props?: Props | null) {
+  track(name: string, props?: Props | null, options?: TrackOptions) {
     if (!NAME.test(name)) {
       log(`ignored event "${name}": names must be snake_case, ≤ 40 chars`);
       return;
     }
+    const eventId = options?.eventId;
+    if (eventId !== undefined && !UUID.test(String(eventId))) {
+      log(`ignored eventId "${eventId}" of "${name}": it must be a UUID (a new one is used)`);
+    }
     this.touch();
-    const event = this.record(name, sanitizeProps(props));
+    const event = this.record(name, sanitizeProps(props), undefined, undefined, eventId && UUID.test(eventId) ? eventId.toLowerCase() : undefined);
     if (this.queue().length >= this.flushAt) void this.flush();
     return event;
   }
@@ -127,6 +144,11 @@ export class Tracker {
   /** Logout in the app: the following events are anonymous again (same device_id). */
   reset() {
     this.store.remove(KEYS.user);
+  }
+
+  /** Opt-out / consent withdrawn: forgets identity, session and anything not sent yet. */
+  forget() {
+    for (const k of Object.values(KEYS)) this.store.remove(k);
   }
 
   setTraits(traits: Props): Promise<void> {
@@ -237,12 +259,12 @@ export class Tracker {
     const next: Session = { id: uuid(), start: now, last: now };
     this.saveSession(next);
     if (prev) this.record('$session_ended', { duration_s: Math.floor((prev.last - prev.start) / 1000) }, prev.id, prev.last);
-    this.record('$session_started', {}, next.id, now);
+    this.record('$session_started', this.sessionProps(), next.id, now);
   }
 
-  private record(name: string, props: Record<string, Json>, sessionId?: string, at?: number): SurveroEvent {
+  private record(name: string, props: Record<string, Json>, sessionId?: string, at?: number, eventId?: string): SurveroEvent {
     const event: SurveroEvent = {
-      eventId: uuid(),
+      eventId: eventId ?? uuid(),
       name,
       props,
       timestamp: at ?? this.now(),

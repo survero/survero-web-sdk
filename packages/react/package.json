@@ -1,6 +1,6 @@
 {
   "name": "@survero/react",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Survero for React and Next.js: product events, identity and in-app micro-surveys.",
   "license": "MIT",
   "type": "module",
@@ -33,7 +33,7 @@
     "build": "tsup"
   },
   "dependencies": {
-    "@survero/web": "0.1.0"
+    "@survero/web": "0.2.0"
   },
   "peerDependencies": {
     "react": ">=18"

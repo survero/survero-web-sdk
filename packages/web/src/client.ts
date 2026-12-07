@@ -9,8 +9,21 @@ export const outcomeOf = (status: number): SendOutcome =>
 export const TRIGGERS_KEY = 'survero_survey_triggers';
 const TRIGGERS_TTL = 60 * 60 * 1000;
 
+/** A trigger the web SDK watches itself (PROD-034): `$screen`, `$time_on_page`, `$scroll_depth`, `$exit_intent`. */
+export interface WebTrigger {
+  event: string;
+  /** The survey's `trigger_match`, sent as is to the gate when the condition is met. */
+  match: Record<string, unknown>;
+}
+
+export interface Triggers {
+  events: Set<string>;
+  web: WebTrigger[];
+}
+
 interface TriggersCache {
   triggers: string[];
+  web?: WebTrigger[];
   etag?: string;
   fetched_at: number;
 }
@@ -58,21 +71,28 @@ export class Client {
   }
 
   /** Events that can trigger a survey (1 h cache + ETag). Offline: the last known list. */
-  async getTriggers(): Promise<Set<string>> {
+  async getTriggers(): Promise<Triggers> {
     const cached = readJson<TriggersCache>(this.store, TRIGGERS_KEY);
-    const fromCache = () => new Set(cached?.triggers ?? []);
+    const of = (c: Pick<TriggersCache, 'triggers' | 'web'> | null): Triggers => ({ events: new Set(c?.triggers ?? []), web: c?.web ?? [] });
+    const fromCache = () => of(cached);
     if (cached && this.now() - cached.fetched_at < TRIGGERS_TTL) return fromCache();
     try {
       const res = await this.fetchFn(`${this.base}/sdk/surveys/triggers`, {
         headers: this.headers(cached?.etag ? { 'If-None-Match': cached.etag } : {}),
       });
       let triggers: string[];
-      if (res.status === 304 && cached) triggers = cached.triggers;
-      else if (res.status === 200) triggers = ((await res.json()) as { triggers?: string[] }).triggers ?? [];
-      else return fromCache();
+      let web: WebTrigger[];
+      if (res.status === 304 && cached) {
+        triggers = cached.triggers;
+        web = cached.web ?? [];
+      } else if (res.status === 200) {
+        const body = (await res.json()) as { triggers?: string[]; web?: WebTrigger[] };
+        triggers = body.triggers ?? [];
+        web = Array.isArray(body.web) ? body.web.filter((w) => w && typeof w.event === 'string' && w.match && typeof w.match === 'object') : [];
+      } else return fromCache();
       const etag = res.headers.get('ETag') ?? cached?.etag;
-      writeJson(this.store, TRIGGERS_KEY, { triggers, ...(etag ? { etag } : {}), fetched_at: this.now() });
-      return new Set(triggers);
+      writeJson(this.store, TRIGGERS_KEY, { triggers, web, ...(etag ? { etag } : {}), fetched_at: this.now() });
+      return of({ triggers, web });
     } catch {
       return fromCache();
     }

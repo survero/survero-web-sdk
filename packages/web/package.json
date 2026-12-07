@@ -1,6 +1,6 @@
 {
   "name": "@survero/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Survero for the web: product events, identity and in-app micro-surveys. Works with any framework.",
   "license": "MIT",
   "type": "module",
