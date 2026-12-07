@@ -16,9 +16,35 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "LICENSE"],
-  "keywords": ["survero", "react", "analytics", "surveys", "nps", "feedback"],
-  "scripts": { "build": "tsup" },
-  "dependencies": { "@survero/web": "0.1.0" },
-  "peerDependencies": { "react": ">=18" }
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "survero",
+    "react",
+    "analytics",
+    "surveys",
+    "nps",
+    "feedback"
+  ],
+  "scripts": {
+    "build": "tsup"
+  },
+  "dependencies": {
+    "@survero/web": "0.1.0"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "homepage": "https://survero.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/survero/survero-web-sdk.git",
+    "directory": "packages/react"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

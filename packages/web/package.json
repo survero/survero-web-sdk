@@ -18,9 +18,30 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "LICENSE"],
-  "keywords": ["survero", "analytics", "events", "surveys", "nps", "feedback", "product-analytics"],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "survero",
+    "analytics",
+    "events",
+    "surveys",
+    "nps",
+    "feedback",
+    "product-analytics"
+  ],
   "scripts": {
     "build": "tsup"
+  },
+  "homepage": "https://survero.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/survero/survero-web-sdk.git",
+    "directory": "packages/web"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
