@@ -3,11 +3,32 @@ import { Client } from './client';
 import { SurveyGate } from './gate';
 import { countryFromLocale, sanitizeProps, type Props } from './props';
 import { presentSheet } from './sheet';
-import { browserStore, log, type KeyValueStore } from './store';
+import { browserStore, log, memoryStore, type KeyValueStore } from './store';
 import type { SurveroTheme, SurveyOutcome, SurveyRenderer } from './survey';
-import { Tracker, type SurveroSink } from './tracker';
+import { KEYS, Tracker, type SurveroSink, type TrackOptions } from './tracker';
+import {
+  attribution,
+  cookieStore,
+  decorateCrossDomain,
+  declarativeEvent,
+  isAutomated,
+  storeUrl,
+  takeCrossDomainId,
+  watchWebTriggers,
+} from './web';
 
-export const SDK_VERSION = '0.1.0';
+export const SDK_VERSION = '0.2.0';
+/** Opt-out flag (PROD-030). Kept in localStorage even with `persistence: 'none'`: it is the user's choice. */
+const OPT_OUT_KEY = 'survero_opt_out';
+const BOT_KEY = 'survero_bot_marked';
+
+/** What the visitor accepted in your cookie banner (PROD-030). */
+export interface SurveroConsent {
+  /** Events, identity and surveys. Without it nothing is stored or sent. */
+  analytics: boolean;
+  /** Ad click ids (gclid, fbclid, ttclid…) in the attribution. Default false. */
+  marketing?: boolean;
+}
 export const DEFAULT_BASE_URL = 'https://api.survero.com/api/v1';
 
 export interface SurveroOptions {
@@ -28,6 +49,28 @@ export interface SurveroOptions {
   autoScreen?: boolean | ((url: URL) => string | null);
   /** Events go to the console and the sinks, without being sent (tests, previews). */
   dryRun?: boolean;
+  /**
+   * `'pending'`: nothing is stored or sent (calls wait in memory) until `Survero.consent({analytics: true})`. Default
+   * `'granted'`. With `'granted'`, pass `marketing: true` to capture ad click ids too.
+   */
+  consent?: 'pending' | 'granted';
+  /** With `consent: 'granted'`: ad click ids (gclid, fbclid, ttclid…) in the attribution. Default false. */
+  marketing?: boolean;
+  /** `'none'`: nothing in localStorage or cookies; the visitor is a new person on every page load. Default `'local'`. */
+  persistence?: 'local' | 'none';
+  /**
+   * Parent domain to share the anonymous id across subdomains (`'example.com'` for example.com, go.example.com and
+   * link.example.com), in a first-party cookie.
+   */
+  cookieDomain?: string;
+  /** Other domains of yours: links to them carry the anonymous id (`?_svid=`), so the visitor stays one person. */
+  crossDomains?: string[];
+  /** utm_*, click ids (with marketing), referrer and landing page on `$install` and `$session_started`. Default true. */
+  attribution?: boolean;
+  /** `data-survero-event` attributes record clicks without code. Default true. */
+  declarative?: boolean;
+  /** Crawlers and automated browsers are marked as bots and left out of metrics. Default true. */
+  excludeBots?: boolean;
   /** @internal tests */
   storage?: KeyValueStore;
   /** @internal tests */
@@ -57,6 +100,14 @@ interface Core {
   gate: SurveyGate;
   stop: () => void;
 }
+
+const optedOut = () => {
+  try {
+    return globalThis.localStorage?.getItem(OPT_OUT_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
 
 /**
  * `Survero.surveys`. Manual (`show`) and automatic (a `track` that matches a trigger) go through the same gate: local
@@ -100,6 +151,9 @@ export class SurveroInstance {
   private core: Core | null = null;
   private early: ((core: Core) => void)[] = [];
   private earlyWarned = false;
+  /** Options of an `init` waiting for consent or opted out (PROD-030). */
+  private waiting: SurveroOptions | null = null;
+  private lastOptions: SurveroOptions | null = null;
 
   constructor() {
     this.surveys = new SurveroSurveys(
@@ -113,6 +167,13 @@ export class SurveroInstance {
 
   init(options: SurveroOptions): void {
     if (!isBrowser() && !options.storage) return;
+    if (options.consent === 'pending' || optedOut()) {
+      // Sin consentimiento (o con opt-out): nada se guarda ni se envía; las llamadas esperan en memoria.
+      this.dispose();
+      this.waiting = options;
+      return;
+    }
+    this.waiting = null;
     try {
       const apiKey = String(options.apiKey ?? '').trim();
       if (apiKey.startsWith('sk_')) {
@@ -128,11 +189,20 @@ export class SurveroInstance {
       }
       // `''` o sin definir (p. ej. VITE_SURVERO_API_URL no puesta en producción) = Survero cloud.
       const baseUrl = options.baseUrl || DEFAULT_BASE_URL;
-      const key = `${apiKey}|${baseUrl}`;
+      const key = `${apiKey}|${baseUrl}|${options.marketing ? 'm' : ''}`;
       if (this.core?.key === key) return; // React StrictMode, HMR: mismo proyecto, nada que hacer
       this.dispose();
 
-      const store = options.storage ?? browserStore();
+      const base = options.storage ?? (options.persistence === 'none' ? memoryStore() : browserStore());
+      const store =
+        options.cookieDomain && isBrowser() && options.persistence !== 'none'
+          ? cookieStore(base, document, options.cookieDomain, [KEYS.device, KEYS.user])
+          : base;
+      // PROD-031: otro dominio tuyo pasó su id (?_svid=); esta visita es la misma persona.
+      if (isBrowser() && options.crossDomains?.length) {
+        const incoming = takeCrossDomainId(location, history);
+        if (incoming) store.set(KEYS.device, incoming);
+      }
       const now = options.now ?? Date.now;
       const fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
       const locale = (typeof navigator !== 'undefined' && navigator.language) || null;
@@ -146,8 +216,17 @@ export class SurveroInstance {
       );
       const gate = new SurveyGate(this.surveys, tracker, client, new LocalCaps(store, now), isBrowser() ? presentSheet : null);
       tracker.sinks.add(gate.sink);
+      if (isBrowser() && options.attribution !== false) {
+        const own = [options.cookieDomain, ...(options.crossDomains ?? [])].filter((d): d is string => !!d);
+        const touch = attribution(new URL(location.href), document.referrer, { marketing: !!options.marketing, ownDomains: own });
+        tracker.sessionProps = () => touch;
+      }
       tracker.start();
       if (options.userId) void tracker.identify(options.userId);
+      if (options.excludeBots !== false && typeof navigator !== 'undefined' && isAutomated(navigator) && !store.get(BOT_KEY)) {
+        store.set(BOT_KEY, '1');
+        tracker.trackSystem('$internal_device', { reason: 'bot' });
+      }
 
       const stops: (() => void)[] = [];
       if (isBrowser()) {
@@ -168,8 +247,33 @@ export class SurveroInstance {
             if (screen) tracker.trackSystem('$screen', { name: screen });
           }));
         }
+        // PROD-034: página vista, tiempo, desplazamiento e intención de salida como disparadores de encuestas.
+        const watcher = watchWebTriggers(window, (event, match) => void gate.run(null, event, match));
+        gate.onWebTriggers = (web) => watcher.setTriggers(web);
+        stops.push(watchRoutes((url) => watcher.setScreen(screenName(url))));
+        stops.push(() => watcher.stop());
+        // PROD-032 (data-survero-event) y PROD-031 (enlaces a tus otros dominios llevan el id).
+        const onClick = (e: MouseEvent) => {
+          const target = e.target instanceof Element ? e.target : null;
+          if (!target) return;
+          if (options.declarative !== false) {
+            const d = declarativeEvent(target);
+            if (d) {
+              tracker.track(d.name, d.props);
+              void tracker.flush(true); // sobrevive a la navegación (keepalive)
+            }
+          }
+          const a = options.crossDomains?.length ? target.closest('a[href]') : null;
+          if (a) {
+            const next = decorateCrossDomain(a.getAttribute('href') ?? '', location.host, options.crossDomains!, tracker.deviceId);
+            if (next) a.setAttribute('href', next);
+          }
+        };
+        document.addEventListener('click', onClick, true);
+        stops.push(() => document.removeEventListener('click', onClick, true));
       }
       this.core = { key, tracker, gate, stop: () => stops.forEach((s) => s()) };
+      this.lastOptions = options;
       const core = this.core;
       void gate.refreshTriggers().then(() => tracker.flush());
       const early = this.early;
@@ -180,9 +284,69 @@ export class SurveroInstance {
     }
   }
 
-  /** Records an event. Name in snake_case (≤ 40). Booleans are sent as 0/1. Reserved prop keys are dropped with a warning. */
-  track(name: string, props?: Props): void {
-    this.with((c) => c.tracker.track(name, props));
+  /**
+   * Records an event. Name in snake_case (≤ 40). Booleans are sent as 0/1. Reserved prop keys are dropped with a warning.
+   * `{eventId}`: your own UUID, to send the same fact from your server too and have it counted once.
+   */
+  track(name: string, props?: Props, options?: TrackOptions): void {
+    this.with((c) => c.tracker.track(name, props, options));
+  }
+
+  /** The browser's anonymous id (null before init or without consent). Pass it to your server or into the app. */
+  anonymousId(): string | null {
+    return this.core?.tracker.deviceId ?? null;
+  }
+
+  /**
+   * A link to Google Play / the App Store / a Survero invite link that carries this browser's anonymous id, so the
+   * installed app is the same person (web → app funnels, PROD-028). Without init or consent, the link unchanged.
+   */
+  storeUrl(link: string, extra?: Record<string, string>): string {
+    const id = this.anonymousId();
+    return id ? storeUrl(link, id, extra) : link;
+  }
+
+  /** Your cookie banner's answer. `analytics: false` stops and forgets this browser (PROD-030). */
+  consent(c: SurveroConsent): void {
+    const options = this.waiting ?? this.lastOptions;
+    if (!c.analytics) {
+      this.core?.tracker.forget();
+      this.dispose();
+      this.early = [];
+      if (options) this.waiting = { ...options, consent: 'pending' };
+      return;
+    }
+    if (!options) return log('consent() before init(): call init({ apiKey, consent: "pending" }) first');
+    if (this.core && this.lastOptions?.marketing === !!c.marketing) return;
+    this.init({ ...options, consent: 'granted', marketing: !!c.marketing });
+  }
+
+  /** The visitor does not want to be measured: stops, forgets this browser and remembers the choice. */
+  optOut(): void {
+    try {
+      globalThis.localStorage?.setItem(OPT_OUT_KEY, '1');
+    } catch {
+      /* sin almacenamiento */
+    }
+    const options = this.waiting ?? this.lastOptions;
+    this.core?.tracker.forget();
+    this.dispose();
+    this.early = [];
+    this.waiting = options;
+  }
+
+  optIn(): void {
+    try {
+      globalThis.localStorage?.removeItem(OPT_OUT_KEY);
+    } catch {
+      /* sin almacenamiento */
+    }
+    const options = this.waiting;
+    if (options && options.consent !== 'pending') this.init(options);
+  }
+
+  get isOptedOut(): boolean {
+    return optedOut();
   }
 
   /** Screen viewed (`$screen` with `name`). With `autoScreen` (the default) you do not need to call it. */
@@ -244,7 +408,7 @@ export class SurveroInstance {
     this.early.push(fn);
     if (!this.earlyWarned) {
       this.earlyWarned = true;
-      setTimeout(() => this.core || log('call Survero.init({ apiKey }) to start sending events'), 5000);
+      setTimeout(() => this.core || this.waiting || log('call Survero.init({ apiKey }) to start sending events'), 5000);
     }
     return true;
   }
