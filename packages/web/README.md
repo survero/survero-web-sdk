@@ -86,7 +86,8 @@ receives the browser's anonymous id:
 
 ```ts
 playButton.href = Survero.storeUrl('https://play.google.com/store/apps/details?id=com.example');
-iosButton.href = Survero.storeUrl('https://link.example.com/i/web'); // a Survero invite link
+// or a Survero invite link: its page passes the id on to its Play button
+installButton.href = Survero.storeUrl('https://link.example.com/i/web');
 ```
 
 On Google Play the id travels in the install referrer: the app reads it (`play_install_referrer`) and passes it to
