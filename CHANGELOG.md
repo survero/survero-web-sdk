@@ -1,3 +1,9 @@
+## 0.2.1
+
+* Encuestas: `Survero.surveys.enabled = false`, `optOut()` o retirar el consentimiento mientras responde el servidor
+  ya no deja salir la hoja: se vuelve a mirar justo antes de pintar (razón `disabled`) (PROD-036).
+* Red: cada petición tiene un tope de 10 s; pasado, cuenta como sin red y se reintenta (PROD-037).
+
 ## 0.2.0
 
 Pedidos de Shadow English para su landing y su embudo web (PROD-028 a PROD-034).

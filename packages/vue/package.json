@@ -1,6 +1,6 @@
 {
   "name": "@survero/vue",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Survero for Vue 3 and Nuxt: product events, identity and in-app micro-surveys.",
   "license": "MIT",
   "type": "module",
@@ -33,7 +33,7 @@
     "build": "tsup"
   },
   "dependencies": {
-    "@survero/web": "0.2.0"
+    "@survero/web": "0.2.1"
   },
   "peerDependencies": {
     "vue": ">=3.3"

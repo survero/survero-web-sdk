@@ -16,7 +16,7 @@ describe('eventos', () => {
       event_name: 'signup_completed',
       props: { plan: 'pro', trial: 1, ok: 0, at: '2026-01-01T00:00:00.000Z' },
       platform: 'web',
-      sdk_version: 'web/0.2.0',
+      sdk_version: 'web/0.2.1',
       app_version: '2.1.0',
     });
     expect(ev.device_id).toMatch(/^[0-9a-f-]{36}$/);

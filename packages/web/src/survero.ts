@@ -17,7 +17,7 @@ import {
   watchWebTriggers,
 } from './web';
 
-export const SDK_VERSION = '0.2.0';
+export const SDK_VERSION = '0.2.1';
 /** Opt-out flag (PROD-030). Kept in localStorage even with `persistence: 'none'`: it is the user's choice. */
 const OPT_OUT_KEY = 'survero_opt_out';
 const BOT_KEY = 'survero_bot_marked';
@@ -272,6 +272,7 @@ export class SurveroInstance {
         document.addEventListener('click', onClick, true);
         stops.push(() => document.removeEventListener('click', onClick, true));
       }
+      stops.push(() => (gate.stopped = true));
       this.core = { key, tracker, gate, stop: () => stops.forEach((s) => s()) };
       this.lastOptions = options;
       const core = this.core;

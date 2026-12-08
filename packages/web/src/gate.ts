@@ -27,6 +27,8 @@ export interface GateConfig {
  */
 export class SurveyGate {
   private triggers = new Set<string>();
+  /** The SDK was stopped (optOut, consent withdrawn, dispose): nothing more is shown or recorded. */
+  stopped = false;
   /** Web triggers (PROD-034); the page watcher reads them after every refresh. */
   web: WebTrigger[] = [];
   onWebTriggers: ((web: WebTrigger[]) => void) | null = null;
@@ -95,6 +97,10 @@ export class SurveyGate {
         surveySlug = survey.slug;
         const capped = this.caps.blockSurvey(survey.slug);
         if (capped) return skip(capped);
+        // PROD-036: mientras respondía el servidor la página pudo apagar las encuestas (paywall, modal) o el SDK
+        // pudo pararse (optOut, consentimiento retirado): se vuelve a mirar justo antes de pintar.
+        if (this.stopped) return null;
+        if (!this.config.enabled) return skip('disabled');
         skip('shown');
         return await this.present(present, survey, trigger);
       } finally {
