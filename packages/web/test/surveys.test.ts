@@ -198,3 +198,43 @@ describe('encuestas', () => {
     expect(api.to('/sdk/surveys/svy-free_text/response')[0]!.body).toMatchObject({ answer_key: 'text', free_text: 'hola' });
   });
 });
+
+describe('0.2.1', () => {
+  it('PROD-036: la página apaga las encuestas mientras responde el servidor → no se pinta (disabled)', async () => {
+    const { s, api } = start();
+    api.routes['/sdk/surveys/eligible'] = () => {
+      s.surveys.enabled = false; // un paywall se abre mientras el servidor decide
+      return { status: 200, body: { survey: survey() } };
+    };
+    expect(await s.surveys.show('sean-ellis')).toBeNull();
+    expect(sheet()).toBeNull();
+    await s.flush();
+    const reasons = api.events().filter((e) => e.event_name === '$survey_gate_evaluated').map((e) => e.props.reason);
+    expect(reasons).toEqual(['disabled']);
+    expect(api.to('/sdk/surveys/svy-1/exposure')).toHaveLength(0);
+  });
+
+  it('PROD-036: optOut mientras responde el servidor → nada en pantalla ni eventos', async () => {
+    const { s, api } = start();
+    api.routes['/sdk/surveys/eligible'] = () => {
+      s.optOut();
+      return { status: 200, body: { survey: survey() } };
+    };
+    expect(await s.surveys.show('sean-ellis')).toBeNull();
+    await tick(20);
+    expect(sheet()).toBeNull();
+    expect(api.events().filter((e) => e.event_name === '$survey_shown')).toHaveLength(0);
+  });
+
+  it('PROD-037: una petición colgada se corta y cuenta como sin red', async () => {
+    const { Client } = await import('../src/client');
+    const { memoryStore } = await import('../src/store');
+    const hung = ((_: string, init?: RequestInit) =>
+      new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))) as unknown as typeof fetch;
+    const client = new Client('pk_live_test', 'https://api.test/api/v1', memoryStore(), () => Date.now(), hung, 30);
+    const t0 = Date.now();
+    expect(await client.postEvents([{ event_name: 'x' }])).toBe('retry');
+    expect(await client.eligible({ device_id: 'd' })).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+});

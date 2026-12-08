@@ -38,9 +38,19 @@ export class Client {
     private readonly store: KeyValueStore,
     private readonly now: () => number,
     private readonly fetchFn: typeof fetch,
+    /** PROD-037: past this, a request counts as offline (queued and retried). */
+    private readonly timeoutMs = 10_000,
   ) {
     this.base = baseUrl.replace(/\/+$/, '');
   }
+
+  /** `fetch` with a time limit: a hung connection never leaves a send or the survey gate waiting forever. */
+  private request(url: string, init: RequestInit): Promise<Response> {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    return this.fetchFn(url, { ...init, signal: ctl.signal }).finally(() => clearTimeout(timer));
+  }
+
 
   private headers(extra?: Record<string, string>): Record<string, string> {
     return { 'X-Survero-Key': this.apiKey, Accept: 'application/json', ...extra };
@@ -56,7 +66,7 @@ export class Client {
   }
 
   post(path: string, body: unknown, idempotencyKey?: string, keepalive = false): Promise<SendOutcome> {
-    return this.fetchFn(this.base + path, {
+    return this.request(this.base + path, {
       method: 'POST',
       headers: this.headers({
         'Content-Type': 'application/json',
@@ -77,7 +87,7 @@ export class Client {
     const fromCache = () => of(cached);
     if (cached && this.now() - cached.fetched_at < TRIGGERS_TTL) return fromCache();
     try {
-      const res = await this.fetchFn(`${this.base}/sdk/surveys/triggers`, {
+      const res = await this.request(`${this.base}/sdk/surveys/triggers`, {
         headers: this.headers(cached?.etag ? { 'If-None-Match': cached.etag } : {}),
       });
       let triggers: string[];
@@ -101,7 +111,7 @@ export class Client {
   /** The server gate: `{survey, reason, evaluated}`, or null when offline or on error. */
   async eligible(query: Record<string, string>): Promise<Record<string, unknown> | null> {
     try {
-      const res = await this.fetchFn(`${this.base}/sdk/surveys/eligible?${new URLSearchParams(query)}`, {
+      const res = await this.request(`${this.base}/sdk/surveys/eligible?${new URLSearchParams(query)}`, {
         headers: this.headers(),
       });
       return res.status === 200 ? ((await res.json()) as Record<string, unknown>) : null;
